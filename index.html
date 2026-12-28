@@ -1,0 +1,96 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Client desk</title>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f7f7ee;--side:#f3f4e9;--card:#fdfef8;--line:#e0e4d4;--ink:#13261a;--mute:#56685a;--go:#356a47;--on:#e7ecd5;--onink:#fff;color-scheme:light}
+:root[data-theme=dark]{--bg:#0b1610;--side:#111e15;--card:#152218;--line:#24352a;--ink:#f0f0e4;--mute:#97a894;--go:#62a377;--on:#22331f;--onink:#0b1610;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100dvh;display:flex}
+nav{width:250px;background:var(--side);border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:8px}
+#list{flex:1;overflow:auto}.row{display:flex;gap:4px}.row button{border:0;background:none;text-align:left}.row .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.row.on{background:var(--on);border-radius:12px}
+main{flex:1;display:flex;flex-direction:column;min-width:0}header,footer{padding:12px 18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}header{border-bottom:1px solid var(--line)}
+.m{flex:1;min-width:140px;font-size:13px;color:var(--mute);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 12px}progress{width:100%;accent-color:var(--go)}
+#log{flex:1;overflow:auto;padding:18px}.msg{max-width:760px;margin:0 auto 14px;overflow-wrap:anywhere}.user{background:var(--card);border:1px solid var(--line);padding:12px 16px;border-radius:18px}
+pre{overflow:auto;white-space:pre-wrap}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px}
+button,select,textarea,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:7px 12px;cursor:pointer}
+#send{background:var(--go);color:var(--onink)}#theme{border-radius:50%;border-color:var(--go)}textarea{width:100%;resize:vertical;cursor:text}.chip{font-size:12px}
+aside{width:42%;background:var(--card);border-left:1px solid var(--line);display:none;flex-direction:column;padding:14px}aside.on{display:flex}#view{flex:1;overflow:auto;border:0;background:#fff;color:#111;padding:12px}#menu{display:none}
+@media(max-width:800px){aside{position:fixed;inset:0;width:100%}nav{position:fixed;inset:0 auto 0 0;display:none;z-index:2}nav.on{display:flex}#menu{display:block}}
+</style>
+<nav id="nav"><b>Client desk</b><button id="new">New chat</button><div id="list"></div><button id="biz">Business profile</button></nav>
+<main><header><button id="menu">Chats</button><select id="model"></select><div class="m" id="big"></div><div class="m" id="small"></div><button id="theme" aria-label="Switch light or dark">◐</button></header>
+<div id="log"></div>
+<footer><div id="chips"></div><textarea id="box" rows="3" placeholder="Ask, or paste text"></textarea><input type="file" id="file" multiple><button id="send">Send</button></footer></main>
+<aside id="side"><p><b id="fname"></b> <button data-x="docx">Word</button> <button data-x="pdf">PDF</button> <button data-x="xlsx">Excel</button> <button id="dl">Original</button> <button id="x">Close</button></p><div id="holder" style="display:contents"></div></aside>
+<script>
+const $=id=>document.getElementById(id);
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let pass=sessionStorage.pass||prompt("Password"),chat=[],id=Date.now(),files=[],cur;
+const api=(o={})=>fetch("/api/chat",{...o,headers:{"x-pass":pass,"content-type":"application/json"}});
+async function meter(){const r=await api();if(!r.ok){delete sessionStorage.pass;return alert("Could not sign in. Reload and check the password.")}
+ sessionStorage.pass=pass;const d=await r.json();
+ if(!$("model").length){for(const g in d.models){const o=document.createElement("optgroup");o.label=g==="big"?"Larger (250K a day)":"Smaller (2.5M a day)";d.models[g].forEach(m=>o.append(new Option(m)));$("model").append(o)}}
+ for(const g in d.caps){const lim=d.caps[g]*d.safe,left=Math.max(0,lim-d.used[g]);$(g).innerHTML=`${g==="big"?"Larger":"Smaller"}: ${Math.floor(left).toLocaleString()} left<progress max="${lim}" value="${left}"></progress>`}}
+function show(name,text){cur={name,text};$("side").className="on";$("fname").textContent=name;
+ const h=/\.html?$/i.test(name),v=document.createElement(h?"iframe":"div");v.id="view";
+ if(h){v.sandbox="";v.srcdoc=text}else if(/\.md$/i.test(name))v.innerHTML=DOMPurify.sanitize(marked.parse(text));else{const p=document.createElement("pre");p.textContent=text;v.append(p)}
+ $("holder").replaceChildren(v)}
+function draw(el,text){const found=[];const rest=text.replace(/````file:(\S+)\n([\s\S]*?)(````|$)/g,(_,n,t)=>{found.push([n,t]);return""});
+ el.innerHTML=DOMPurify.sanitize(marked.parse(rest));for(const[n,t]of found){const b=document.createElement("button");b.textContent="Open "+n;b.onclick=()=>show(n,t);el.append(b)}if(text!=="Thinking…"){const b=document.createElement("button");b.textContent="Export reply";b.onclick=()=>show("reply.md",rest||text);el.append(" ",b)}}
+function add(m){const el=document.createElement("div");el.className="msg "+m.role;
+ if(m.role==="assistant")draw(el,m.content);else for(const p of m.content){const b=document.createElement(p.label?"button":"div");b.textContent=p.label||p.text||"Attachment";if(p.label)b.onclick=()=>p.text?show(p.label,p.text):0;else b.style.whiteSpace="pre-wrap";el.append(b)}
+ $("log").append(el);el.scrollIntoView(false);return el}
+function chips(){$("chips").replaceChildren(...files.map((f,i)=>{const b=document.createElement("button");b.className="chip";b.textContent=f.label+" ✕";b.onclick=()=>{files.splice(i,1);chips()};return b}))}
+const url=f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result);x.readAsDataURL(f)});
+async function take(f){const n=f.name,label=n;let p;
+ if(f.type.startsWith("image/")){const i=await createImageBitmap(f),s=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*s;c.height=i.height*s;c.getContext("2d").drawImage(i,0,0,c.width,c.height);p={type:"input_image",image_url:c.toDataURL("image/jpeg",.85)}}
+ else if(/\.pdf$/i.test(n)){if(f.size>8e6)return alert("Keep PDFs under 8 MB");p={type:"input_file",filename:n,file_data:await url(f)}}
+ else{let t;if(/\.docx$/i.test(n))t=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value;
+  else if(/\.xlsx?$/i.test(n)){const w=XLSX.read(await f.arrayBuffer());t=w.SheetNames.map(s=>s+"\n"+XLSX.utils.sheet_to_csv(w.Sheets[s])).join("\n")}
+  else if(f.type.startsWith("text/")||/\.(txt|md|csv|json|html)$/i.test(n))t=await f.text();else return alert("Unsupported file: "+n);p={type:"input_text",text:t}}
+ files.push({...p,label});chips()}
+$("file").onchange=async e=>{for(const f of e.target.files)await take(f);e.target.value=""};
+$("box").onpaste=e=>{const f=[...e.clipboardData.files],t=e.clipboardData.getData("text");if(f.length){e.preventDefault();f.forEach(take)}else if(t.length>1500){e.preventDefault();files.push({type:"input_text",text:t,label:`Pasted text (${t.length.toLocaleString()} characters).txt`});chips()}};
+$("send").onclick=async()=>{const t=$("box").value.trim();if(!t&&!files.length)return;$("send").disabled=true;
+ const m={role:"user",content:[...files,...(t?[{type:"input_text",text:t}]:[])]};chat.push(m);const mine=add(m),el=add({role:"assistant",content:"Thinking…"});let out="",err="";
+ try{const r=await api({method:"POST",body:JSON.stringify({model:$("model").value,profile:get("biz",""),input:chat.map(x=>({role:x.role,content:x.role==="user"?x.content.map(({label,...p})=>p):x.content}))})});
+  if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||"Request failed ("+r.status+")");
+  const rd=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf="";
+  for(;;){const{value,done}=await rd.read();if(done)break;buf+=value;const l=buf.split("\n");buf=l.pop();
+   for(const s of l){if(!s.startsWith("data:"))continue;const d=JSON.parse(s.slice(5));if(d.type==="response.output_text.delta"){out+=d.delta;draw(el,out)}if(d.type==="response.failed"||d.type==="error")err=d.message||d.response?.error?.message}}
+ }catch(e){err=e.message}
+ if(out){chat.push({role:"assistant",content:out});files=[];$("box").value="";chips();save()}else{chat.pop();mine.remove()}
+ if(err||!out)el.append(" "+(err||"No reply. Try again."));if(!out&&el.firstChild)el.firstChild.textContent="";$("send").disabled=false;meter()};
+$("biz").onclick=()=>{const v=prompt("What you sell, who you sell to, location, prices",get("biz",""));if(v!==null)set("biz",v)};
+$("x").onclick=()=>$("side").className="";
+$("dl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([cur.text]));a.download=cur.name;a.click()};
+
+const db=new Promise((ok,no)=>{const r=indexedDB.open("desk",1);r.onupgradeneeded=()=>r.result.createObjectStore("chats",{keyPath:"id"});r.onsuccess=()=>ok(r.result);r.onerror=no});
+const tx=async(mode,fn)=>{const s=(await db).transaction("chats",mode).objectStore("chats"),r=fn(s);return new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=no})};
+async function save(){const first=chat[0].content,title=(first.find(p=>!p.label)?.text||first[0].label||"Chat").slice(0,60);await tx("readwrite",s=>s.put({id,title,chat,at:Date.now()}));list()}
+async function list(){const all=(await tx("readonly",s=>s.getAll())).sort((a,b)=>b.at-a.at);$("list").replaceChildren(...all.map(c=>{const d=document.createElement("div"),t=document.createElement("button"),x=document.createElement("button");d.className="row"+(c.id===id?" on":"");t.className="t";t.textContent=c.title;x.textContent="✕";x.title="Delete chat";
+ t.onclick=()=>open_(c.id,c.chat);x.onclick=async()=>{if($("send").disabled||!confirm("Delete this chat?"))return;await tx("readwrite",s=>s.delete(c.id));c.id===id?open_(Date.now(),[]):list()};d.append(t,x);return d}))}
+function open_(i,c){if($("send").disabled)return;id=i;chat=c;files=[];chips();$("log").replaceChildren();chat.forEach(add);$("nav").className="";list()}
+$("new").onclick=()=>open_(Date.now(),[]);$("menu").onclick=()=>$("nav").classList.toggle("on");
+const theme=t=>{document.documentElement.dataset.theme=t;set("theme",t)};theme(get("theme",matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
+$("theme").onclick=()=>theme(document.documentElement.dataset.theme==="dark"?"light":"dark");
+const plain=h=>new DOMParser().parseFromString(marked.parseInline(h||""),"text/html").body.textContent;
+function blocks(){const{name,text}=cur;if(/\.csv$/i.test(name))return[{rows:XLSX.utils.sheet_to_json(XLSX.read(text,{type:"string",raw:true}).Sheets.Sheet1,{header:1,defval:""})}];
+ if(/\.html?$/i.test(name))return new DOMParser().parseFromString(text,"text/html").body.textContent.split("\n").filter(x=>x.trim()).map(x=>({text:x.trim()}));
+ const out=[],walk=(ts,pre="")=>{for(const t of ts){if(t.type==="table")out.push({rows:[t.header,...t.rows].map(r=>r.map(c=>plain(c.text)))});else if(t.type==="list")t.items.forEach((i,n)=>walk(i.tokens,t.ordered?`${n+1}. `:"• "));else if(t.type==="blockquote")walk(t.tokens);else if(t.text){out.push({text:pre+(t.type==="code"?t.text:plain(t.text)),h:t.depth});pre=""}}};walk(marked.lexer(text));return out}
+function saveFile(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
+async function exp(kind){const b=blocks(),base=cur.name.replace(/\.\w+$/,"");
+ if(kind==="xlsx"){const w=XLSX.utils.book_new(),t=b.filter(x=>x.rows);(t.length?t:[{rows:b.map(x=>[x.text])}]).forEach((x,i)=>XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(x.rows),"Sheet"+(i+1)));return XLSX.writeFile(w,base+".xlsx")}
+ if(kind==="docx"){const D=docx,kids=b.map(x=>x.rows?new D.Table({width:{size:100,type:"pct"},rows:x.rows.map(r=>new D.TableRow({children:r.map(c=>new D.TableCell({children:[new D.Paragraph(String(c))]}))}))}):new D.Paragraph({heading:x.h?"Heading"+Math.min(x.h,3):undefined,children:x.text.split("\n").map((l,i)=>new D.TextRun({text:l,break:i?1:0}))}));
+  return saveFile(await D.Packer.toBlob(new D.Document({sections:[{children:kids}]})),base+".docx")}
+ const pdf=new jspdf.jsPDF({unit:"pt",format:"a4"}),fix=v=>String(v).replace(/₦/g,"NGN ").replace(/[^\n\x20-\x7e\xa0-\xff‘’“”•–—…€]/g,"");let y=50;
+ for(const x of b){if(x.rows){pdf.autoTable({startY:y,head:[x.rows[0].map(fix)],body:x.rows.slice(1).map(r=>r.map(fix)),headStyles:{fillColor:[53,106,71]}});y=pdf.lastAutoTable.finalY+22;continue}
+  pdf.setFont("helvetica",x.h?"bold":"normal").setFontSize(x.h?Math.max(12,19-x.h*2):11);for(const l of pdf.splitTextToSize(fix(x.text),495)){if(y>790){pdf.addPage();y=50}pdf.text(l,50,y);y+=16}y+=8}
+ pdf.save(base+".pdf")}
+document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>exp(b.dataset.x).catch(e=>alert("Export failed: "+e.message)));
+list();meter();
+</script>
